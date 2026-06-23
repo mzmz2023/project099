@@ -1,0 +1,72 @@
+# ── Python 虚拟环境 ──
+.venv/
+env/
+venv/
+data_env/
+test_env/
+*.env
+
+# ── Python 编译缓存 ──
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ── Jupyter Notebook 缓存 ──
+.ipynb_checkpoints/
+
+# ── 大型数据文件 (防止误提交到 Git) ──
+data/*.csv
+data/*.parquet
+*.csv
+*.parquet
+
+# ── 本地数据库文件 ──
+*.db
+*.db.tmp
+*.db.wal
+*.sqlite
+*.sqlite3
+
+# ── Matplotlib 缓存 ──
+.matplotlib/
+Caches/
+
+# ── OS 元文件 ──
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.swp
+*.swo
+*~
+
+# ── IDE 配置 ──
+.idea/
+.vscode/
+*.sublime-project
+*.sublime-workspace
+
+# ── 截图文件 (仅用于实验报告) ──
+screenshot_*.png
+
+# ── Git 相关 ──
+*.orig
+*.bak
+.git-rewrite/
+
+# ── 临时与日志文件 ──
+*.log
+*.tmp
+*.temp
+dist/
+*.egg-info/
+
+# ── Claude 对话记录 ──
+.claude/
+
+# ── 模型文件 ──
+*.pkl
+*.joblib

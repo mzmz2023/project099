@@ -1,0 +1,25 @@
+# ── 大数据分析 · 交互看板 核心依赖 ──────────────────────────────
+# 仅包含本项目的直接依赖，无冗余包
+# 使用方式: pip install -r requirements.txt
+
+# Web 框架
+fastapi>=0.100.0
+uvicorn[standard]>=0.22.0
+
+# 数据处理
+pandas>=2.0.0
+numpy>=1.24.0
+
+# 特征数据生成 (仅 generate_data.py 使用)
+faker>=18.0.0
+
+# ── 可选依赖 (如需 LLM 特征提取功能) ──
+# openai>=1.0.0
+# httpx>=0.24.0
+# tenacity>=8.2.0
+# tqdm>=4.65.0
+
+# ── 可选依赖 (如需流式数据管道) ──
+# scikit-learn>=1.2.0
+# joblib>=1.2.0
+# psutil>=5.9.0

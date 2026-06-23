@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>大数据分析 · 交互看板 (Week 14 系统联调)</title>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts-wordcloud@2.1.0/dist/echarts-wordcloud.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Microsoft YaHei", sans-serif;
+            background: #f0f2f5; color: #333; padding: 20px;
+        }
+
+        /* ── 降级横幅 ──────────────────────────────────── */
+        #degradeBanner {
+            display: none; /* hidden by default, shown when llm_active=false */
+            background: linear-gradient(135deg, #fff3cd 0%, #ffeaa7 100%);
+            border: 2px solid #f39c12;
+            border-radius: 10px;
+            padding: 14px 20px;
+            margin-bottom: 16px;
+            font-size: 14px;
+            color: #856404;
+        }
+        #degradeBanner strong { font-size: 15px; }
+        #degradeBanner code {
+            background: rgba(0,0,0,0.06);
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+        }
+
+        .app-header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            padding: 24px 32px; border-radius: 12px; margin-bottom: 20px; color: #fff;
+        }
+        .app-header h1 { font-size: 24px; font-weight: 600; }
+        .app-header p { opacity: 0.9; margin-top: 4px; font-size: 14px; }
+
+        .dashboard-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+        .dashboard-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+        .dashboard-grid-full { display: grid; grid-template-columns: 1fr; gap: 16px; margin-bottom: 16px; }
+
+        .card {
+            background: #fff; border-radius: 10px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08); padding: 16px;
+            transition: box-shadow 0.2s;
+        }
+        .card:hover { box-shadow: 0 4px 16px rgba(0,0,0,0.12); }
+        .card-header {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #eee;
+        }
+        .card-header h3 { font-size: 15px; font-weight: 600; color: #444; }
+        .card-body { min-height: 100px; }
+        .chart-container { width: 100%; height: 320px; }
+        .chart-container-sm { height: 240px; }
+
+        .stat-row { display: flex; gap: 16px; flex-wrap: wrap; }
+        .stat-item {
+            flex: 1; min-width: 100px; background: #f8f9ff;
+            border-radius: 8px; padding: 14px; text-align: center;
+        }
+        .stat-value { font-size: 28px; font-weight: 700; color: #667eea; }
+        .stat-label { font-size: 12px; color: #888; margin-top: 4px; }
+
+        .filter-bar { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+        .filter-bar select, .filter-bar input {
+            padding: 8px 12px; border: 1px solid #ddd; border-radius: 6px;
+            font-size: 14px; background: #fff; outline: none;
+            transition: border-color 0.2s;
+        }
+        .filter-bar select:focus, .filter-bar input:focus { border-color: #667eea; }
+        .filter-bar input { flex: 1; min-width: 180px; }
+
+        .btn {
+            padding: 8px 16px; border: none; border-radius: 6px;
+            background: #667eea; color: #fff; font-size: 14px; cursor: pointer;
+            transition: background 0.2s;
+        }
+        .btn:hover { background: #5a6fd6; }
+        .btn-sm { padding: 4px 10px; font-size: 12px; }
+        .btn-outline { background: transparent; border: 1px solid #667eea; color: #667eea; }
+        .btn-outline:hover { background: #667eea; color: #fff; }
+        .btn-danger { background: #e74c3c; }
+        .btn-danger:hover { background: #c0392b; }
+
+        .badge {
+            display: inline-block; padding: 2px 10px; border-radius: 12px;
+            font-size: 12px; font-weight: 500;
+        }
+        .badge-positive { background: #e8f5e9; color: #2e7d32; }
+        .badge-negative { background: #fbe9e7; color: #c62828; }
+        .badge-neutral  { background: #fff3e0; color: #e65100; }
+
+        .reviews-table {
+            width: 100%; border-collapse: collapse; font-size: 13px;
+        }
+        .reviews-table th {
+            text-align: left; padding: 8px; background: #f5f7ff;
+            font-weight: 600; color: #555; border-bottom: 2px solid #e8ecff;
+        }
+        .reviews-table td { padding: 8px; border-bottom: 1px solid #f0f0f0; }
+        .reviews-table tr:hover { background: #fafbff; }
+
+        .status-dot {
+            display: inline-block; width: 10px; height: 10px;
+            border-radius: 50%; margin-right: 6px;
+        }
+        .status-ok { background: #27ae60; }
+        .status-warn { background: #f39c12; }
+
+        @media (max-width: 900px) {
+            .dashboard-grid, .dashboard-grid-3 { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="app-header">
+    <h1>📊 多维交互联动仪表盘</h1>
+    <p>大数据分析 · Week 14 系统联调与工程规范 · FastAPI + ECharts · 防御性编程</p>
+</div>
+
+<!-- ── 降级横幅 (防御性: LLM Key 缺失时显式提示) ────────────────────── -->
+<div id="degradeBanner">
+    <strong>⚠️ 系统降级运行中</strong><br/>
+    <span id="degradeMessage">大模型功能已降级为内置规则库计算，请配置 LLM API Key 以启用完整功能。</span>
+</div>
+
+<!-- ── Filter Bar ────────────────────────────────────────────────────────── -->
+<div class="card" style="margin-bottom:16px;">
+    <div class="card-header">
+        <h3>🔍 全局筛选器</h3>
+        <span style="font-size:12px;color:#999;">
+            <span class="status-dot status-ok" id="systemStatusDot"></span>
+            <span id="systemStatusLabel">系统正常</span>
+        </span>
+    </div>
+    <div class="card-body">
+        <div class="filter-bar">
+            <select id="filterCategory" onchange="onFilterChange()">
+                <option value="">全部分类</option>
+            </select>
+            <select id="filterSentiment" onchange="onFilterChange()">
+                <option value="">全部情感</option>
+                <option value="正面">正面</option>
+                <option value="中性">中性</option>
+                <option value="负面">负面</option>
+            </select>
+            <input type="text" id="searchInput"
+                   placeholder="搜索评价内容 (支持正则)..."
+                   oninput="onSearchInput()" />
+            <button class="btn btn-outline" onclick="clearFilters()">清除筛选</button>
+        </div>
+        <div style="margin-top:8px;font-size:12px;color:#999;">
+            当前状态: 分类 <strong id="stateCategory">无</strong>
+            · 情感 <strong id="stateSentiment">无</strong>
+            · 搜索 <strong id="stateQuery">无</strong>
+        </div>
+    </div>
+</div>
+
+<!-- ── Row 1: Stats + Sentiment Overview ─────────────────────────────────── -->
+<div class="dashboard-grid">
+    <div class="card">
+        <div class="card-header"><h3>📈 数据概览</h3></div>
+        <div class="card-body" id="statsPanel">
+            <div class="stat-row">
+                <div class="stat-item">
+                    <div class="stat-value" id="statTotal">-</div>
+                    <div class="stat-label">总评价数</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-value" id="statAvgRating">-</div>
+                    <div class="stat-label">平均评分</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-value" id="statPositive">-</div>
+                    <div class="stat-label">好评率</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-value" id="statNegative">-</div>
+                    <div class="stat-label">差评率</div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-header">
+            <h3>😊 情感概览</h3>
+            <span style="font-size:12px;color:#999;">点击分类联动筛选</span>
+        </div>
+        <div class="card-body">
+            <div id="sentimentChart" class="chart-container"></div>
+        </div>
+    </div>
+</div>
+
+<!-- ── Row 2: Drill-down + Scatter ──────────────────────────────────────── -->
+<div class="dashboard-grid">
+    <div class="card">
+        <div class="card-header">
+            <h3>🔽 下钻分析 <span style="font-size:12px;color:#999;font-weight:400;">Drill-down</span></h3>
+        </div>
+        <div class="card-body">
+            <div id="drilldownChart" class="chart-container"></div>
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-header">
+            <h3>🎯 特征散点图 <span style="font-size:12px;color:#999;font-weight:400;">Brush & Select</span></h3>
+            <div>
+                <select id="featureX" onchange="renderScatterChart()" style="font-size:12px;padding:2px 6px;"></select>
+                <select id="featureY" onchange="renderScatterChart()" style="font-size:12px;padding:2px 6px;"></select>
+                <button class="btn btn-sm btn-outline" onclick="resetBrush()">重置 Brush</button>
+            </div>
+        </div>
+        <div class="card-body">
+            <div id="scatterChart" class="chart-container"></div>
+        </div>
+    </div>
+</div>
+
+<!-- ── Row 3: Word Cloud + Reviews ──────────────────────────────────────── -->
+<div class="dashboard-grid">
+    <div class="card">
+        <div class="card-header">
+            <h3>☁️ 词云 <span style="font-size:12px;color:#999;font-weight:400;">Word Cloud</span></h3>
+        </div>
+        <div class="card-body">
+            <div id="wordcloudChart" class="chart-container"></div>
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-header">
+            <h3>📝 评价列表</h3>
+            <span style="font-size:12px;color:#999;" id="reviewCount">共 0 条</span>
+        </div>
+        <div class="card-body" style="max-height:340px;overflow-y:auto;">
+            <table class="reviews-table">
+                <thead><tr><th>分类</th><th>情感</th><th>评分</th><th>评价内容</th></tr></thead>
+                <tbody id="reviewsBody"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+// ══════════════════════════════════════════════════════════════════════════
+// 1. Global State
+// ══════════════════════════════════════════════════════════════════════════
+const dashboardState = { category: null, sentiment: "", searchQuery: "" };
+
+let sentimentChart = null, drilldownChart = null;
+let scatterChart = null, wordcloudChart = null;
+let searchTimer = null;
+
+const API_BASE = 'http://127.0.0.1:8000';
+
+// ── Init ────────────────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', async () => {
+    sentimentChart = echarts.init(document.getElementById('sentimentChart'));
+    drilldownChart = echarts.init(document.getElementById('drilldownChart'));
+    scatterChart = echarts.init(document.getElementById('scatterChart'));
+    wordcloudChart = echarts.init(document.getElementById('wordcloudChart'));
+
+    window.addEventListener('resize', () => {
+        [sentimentChart, drilldownChart, scatterChart, wordcloudChart].forEach(c => c?.resize());
+    });
+
+    // 防御性: 启动时检测系统状态
+    await checkSystemStatus();
+    await loadCategories();
+    await loadFeatureNames();
+    await refreshAll();
+});
+
+// ── 防御性: 系统状态检测 (LLM 降级横幅) ────────────────────────────────
+async function checkSystemStatus() {
+    try {
+        const data = await apiGet('/api/system-status');
+        const dot = document.getElementById('systemStatusDot');
+        const label = document.getElementById('systemStatusLabel');
+        const banner = document.getElementById('degradeBanner');
+        const msg = document.getElementById('degradeMessage');
+
+        if (data.llm_active) {
+            dot.className = 'status-dot status-ok';
+            label.textContent = '系统正常 · LLM 已就绪';
+            banner.style.display = 'none';
+        } else {
+            dot.className = 'status-dot status-warn';
+            label.textContent = '系统降级';
+            banner.style.display = 'block';
+            msg.textContent = data.degraded_reason ||
+                '大模型功能已降级为内置规则库计算，请配置 API Key 以启用完整功能。';
+        }
+    } catch (e) {
+        console.error('checkSystemStatus:', e);
+    }
+}
+
+// ── API Helper ──────────────────────────────────────────────────────────
+async function apiGet(path) {
+    const resp = await fetch(`${API_BASE}${path}`);
+    if (!resp.ok) throw new Error(`API error: ${resp.status}`);
+    return resp.json();
+}
+
+// ── Category / Feature Loaders ─────────────────────────────────────────
+async function loadCategories() {
+    const data = await apiGet('/api/categories');
+    const sel = document.getElementById('filterCategory');
+    data.categories.forEach(cat => {
+        const opt = document.createElement('option');
+        opt.value = cat; opt.textContent = cat; sel.appendChild(opt);
+    });
+}
+
+async function loadFeatureNames() {
+    const data = await apiGet('/api/feature-names');
+    const fx = document.getElementById('featureX');
+    const fy = document.getElementById('featureY');
+    data.features.forEach((f, i) => {
+        const o1 = document.createElement('option');
+        o1.value = f; o1.textContent = f;
+        if (f === '价格评分') o1.selected = true;
+        fx.appendChild(o1);
+        const o2 = document.createElement('option');
+        o2.value = f; o2.textContent = f;
+        if (f === '质量评分') o2.selected = true;
+        fy.appendChild(o2);
+    });
+}
+
+function updateStateDisplay() {
+    document.getElementById('stateCategory').textContent = dashboardState.category || '无';
+    document.getElementById('stateSentiment').textContent = dashboardState.sentiment || '无';
+    document.getElementById('stateQuery').textContent = dashboardState.searchQuery || '无';
+}
+
+function onFilterChange() {
+    dashboardState.category = document.getElementById('filterCategory').value || null;
+    dashboardState.sentiment = document.getElementById('filterSentiment').value;
+    updateStateDisplay();
+    refreshAll();
+}
+
+function onSearchInput() {
+    const val = document.getElementById('searchInput').value;
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+        dashboardState.searchQuery = val;
+        updateStateDisplay();
+        refreshAll();
+    }, 400);
+}
+
+function clearFilters() {
+    document.getElementById('filterCategory').value = '';
+    document.getElementById('filterSentiment').value = '';
+    document.getElementById('searchInput').value = '';
+    dashboardState.category = null;
+    dashboardState.sentiment = '';
+    dashboardState.searchQuery = '';
+    updateStateDisplay();
+    refreshAll();
+}
+
+async function refreshAll() {
+    await Promise.all([
+        renderSentimentChart(), renderStats(), renderDrilldownChart(),
+        renderReviews(), renderWordCloud(), renderScatterChart(),
+    ]);
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 2. Sentiment Overview Chart
+// ══════════════════════════════════════════════════════════════════════════
+async function renderSentimentChart() {
+    const params = dashboardState.category ? `?cat=${encodeURIComponent(dashboardState.category)}` : '';
+    const data = await apiGet(`/api/sentiment-overview${params}`);
+    const cats = data.data.map(d => d.category);
+    const option = {
+        tooltip: { trigger: 'axis' },
+        legend: { data: ['正面', '中性', '负面'] },
+        grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
+        xAxis: { type: 'category', data: cats, axisLabel: { rotate: 30 } },
+        yAxis: { type: 'value' },
+        series: [
+            { name: '正面', type: 'bar', stack: 'total', data: data.data.map(d => d.positive), itemStyle: { color: '#27ae60' } },
+            { name: '中性', type: 'bar', stack: 'total', data: data.data.map(d => d.neutral), itemStyle: { color: '#f39c12' } },
+            { name: '负面', type: 'bar', stack: 'total', data: data.data.map(d => d.negative), itemStyle: { color: '#e74c3c' } },
+        ],
+    };
+    sentimentChart.setOption(option, true);
+    sentimentChart.off('click');
+    sentimentChart.on('click', (params) => {
+        dashboardState.category = params.name;
+        document.getElementById('filterCategory').value = params.name;
+        updateStateDisplay();
+        refreshAll();
+    });
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 3. Stats Panel
+// ══════════════════════════════════════════════════════════════════════════
+async function renderStats() {
+    const params = dashboardState.category ? `?cat=${encodeURIComponent(dashboardState.category)}` : '';
+    const data = await apiGet(`/api/stats${params}`);
+    document.getElementById('statTotal').textContent = data.total_reviews;
+    document.getElementById('statAvgRating').textContent = data.avg_rating;
+    const ratio = data.sentiment_ratio;
+    document.getElementById('statPositive').textContent = (ratio['正面'] || 0) + '%';
+    document.getElementById('statNegative').textContent = (ratio['负面'] || 0) + '%';
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 4. Drill-down Chart
+// ══════════════════════════════════════════════════════════════════════════
+async function renderDrilldownChart() {
+    const params = dashboardState.category ? `?cat=${encodeURIComponent(dashboardState.category)}` : '';
+    const data = await apiGet(`/api/sub-category-stats${params}`);
+    if (!data.data || data.data.length === 0) {
+        drilldownChart.clear();
+        drilldownChart.setOption({ title: { text: '无数据', left: 'center', top: 'center', textStyle: { color: '#ccc', fontSize: 16 } } });
+        return;
+    }
+    const groups = {};
+    data.data.forEach(d => { if (!groups[d.cat]) groups[d.cat] = []; groups[d.cat].push(d); });
+    const catNames = Object.keys(groups);
+
+    if (dashboardState.category || catNames.length === 1) {
+        const cat = dashboardState.category || catNames[0];
+        const items = groups[cat] || [];
+        drilldownChart.setOption({
+            title: { text: `📌 ${cat} - 细粒度分析`, subtext: '点击返回总览', left: 'center', textStyle: { fontSize: 14 } },
+            tooltip: { trigger: 'axis' },
+            legend: { data: ['评价数', '平均评分'], top: 30 },
+            grid: { left: '3%', right: '4%', top: '22%', bottom: '3%', containLabel: true },
+            xAxis: { type: 'category', data: items.map(i => i.sentiment) },
+            yAxis: [{ type: 'value', name: '评价数' }, { type: 'value', name: '平均评分', min: 0, max: 5 }],
+            series: [
+                { name: '评价数', type: 'bar', data: items.map(i => i.count), itemStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: '#667eea' }, { offset: 1, color: '#764ba2' }]) } },
+                { name: '平均评分', type: 'line', yAxisIndex: 1, data: items.map(i => i.avg_rating), itemStyle: { color: '#e74c3c' }, lineStyle: { width: 3 }, symbol: 'circle', symbolSize: 8 },
+            ],
+        }, true);
+        drilldownChart.off('click');
+        drilldownChart.on('click', () => {
+            dashboardState.category = null;
+            document.getElementById('filterCategory').value = '';
+            updateStateDisplay();
+            drilldownChart.clear();
+            setTimeout(() => refreshAll(), 100);
+        });
+    } else {
+        drilldownChart.setOption({
+            title: { text: '📊 所有分类 - 情感分布', subtext: '点击分类下钻', left: 'center', textStyle: { fontSize: 14 } },
+            tooltip: { trigger: 'axis' },
+            grid: { left: '3%', right: '4%', top: '18%', bottom: '3%', containLabel: true },
+            xAxis: { type: 'category', data: catNames, axisLabel: { rotate: 30 } },
+            yAxis: { type: 'value', name: '评价数' },
+            series: [{ type: 'bar', data: catNames.map(c => groups[c].reduce((s, i) => s + i.count, 0)), itemStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: '#667eea' }, { offset: 1, color: '#764ba2' }]) } }],
+        }, true);
+        drilldownChart.off('click');
+        drilldownChart.on('click', (params) => {
+            dashboardState.category = params.name;
+            document.getElementById('filterCategory').value = params.name;
+            updateStateDisplay();
+            drilldownChart.clear();
+            setTimeout(() => renderDrilldownChart(), 150);
+        });
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 5. Scatter Chart with Brush
+// ══════════════════════════════════════════════════════════════════════════
+async function renderScatterChart() {
+    const fx = document.getElementById('featureX').value;
+    const fy = document.getElementById('featureY').value;
+    const params = new URLSearchParams({ feature_x: fx, feature_y: fy, limit: '300' });
+    if (dashboardState.category) params.set('category', dashboardState.category);
+
+    const data = await apiGet(`/api/features?${params}`);
+    if (!data.data || data.data.length === 0) {
+        scatterChart.clear();
+        scatterChart.setOption({ title: { text: '无数据', left: 'center', top: 'center', textStyle: { color: '#ccc', fontSize: 16 } } });
+        return;
+    }
+    const colorMap = { '优质': '#27ae60', '普通': '#f39c12', '待改进': '#e74c3c' };
+    scatterChart.setOption({
+        tooltip: { formatter: (p) => `样本ID: ${p.data.value[2]}<br/>${data.feature_x}: ${p.data.value[0]}<br/>${data.feature_y}: ${p.data.value[1]}<br/>标签: ${p.data.label}` },
+        grid: { left: '3%', right: '3%', bottom: '10%', top: '10%', containLabel: true },
+        xAxis: { name: data.feature_x, type: 'value' },
+        yAxis: { name: data.feature_y, type: 'value' },
+        brush: { toolbox: ['rect', 'polygon', 'clear'], xAxisIndex: 0, yAxisIndex: 0 },
+        series: [{
+            type: 'scatter',
+            data: data.data.map(d => ({ value: [d[data.feature_x], d[data.feature_y], d['样本ID']], itemStyle: { color: colorMap[d['标签']] || '#999' } })),
+            symbolSize: 8,
+        }],
+    }, true);
+}
+
+function resetBrush() {
+    if (scatterChart) scatterChart.dispatchAction({ type: 'brush', areas: [] });
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 6. Word Cloud
+// ══════════════════════════════════════════════════════════════════════════
+function renderWordCloud() {
+    const catWords = {
+        '手机': ['iPhone', '华为', '小米', '屏幕', '拍照', '续航', '流畅', '性价比'],
+        '电脑': ['联想', '华硕', '戴尔', 'MacBook', '显卡', '内存', '散热', 'SSD'],
+        '服装': ['纯棉', '设计师', '休闲', '潮流', '复古', '舒适', '修身', '羊毛'],
+        '食品': ['有机', '进口', '零食', '坚果', '巧克力', '咖啡', '低脂', '酸奶'],
+        '家居': ['北欧', '实木', '多功能', '收纳', '简约', '环保', '智能', '布艺'],
+        '美妆': ['精华', '面膜', '防晒', '保湿', '抗皱', '乳液', '眼霜', '口红'],
+        '图书': ['文学', '小说', '心理', '管理', '畅销', '经典', '编程', '设计'],
+        '母婴': ['奶粉', '纸尿裤', '玩具', '童装', '安全', '启蒙', '益智', '绘本'],
+        '运动': ['跑鞋', '瑜伽', '健身', '户外', '篮球', '游泳', '速干', '护具'],
+        '家电': ['智能', '变频', '节能', '静音', '扫地机', '净水器', '空气炸锅', '投影'],
+    };
+    const cat = dashboardState.category;
+    const words = [];
+    Object.keys(catWords).forEach(key => {
+        catWords[key].forEach((w, i) => {
+            const val = (key === cat) ? 100 - i * 8 : 30 - i * 2;
+            if (val > 0) words.push({ name: w, value: val });
+        });
+    });
+    wordcloudChart.setOption({
+        series: [{
+            type: 'wordCloud', shape: 'circle', width: '90%', height: '90%',
+            sizeRange: [14, 40], rotationRange: [-30, 30], gridSize: 8,
+            textStyle: { fontFamily: 'Microsoft YaHei, sans-serif', fontWeight: '500', color: () => ['#667eea','#764ba2','#27ae60','#f39c12','#e74c3c'][Math.floor(Math.random()*5)] },
+            data: words.sort(() => Math.random() - 0.5).slice(0, 50),
+        }],
+    }, true);
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 7. Reviews List
+// ══════════════════════════════════════════════════════════════════════════
+async function renderReviews() {
+    const params = new URLSearchParams({ limit: '50' });
+    if (dashboardState.category) params.set('cat', dashboardState.category);
+    if (dashboardState.sentiment) params.set('sentiment', dashboardState.sentiment);
+    if (dashboardState.searchQuery) params.set('query', dashboardState.searchQuery);
+
+    const data = await apiGet(`/api/reviews?${params}`);
+    const tbody = document.getElementById('reviewsBody');
+    document.getElementById('reviewCount').textContent = `共 ${data.total} 条 (显示 ${data.data.length} 条)`;
+    if (data.data.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:20px;color:#999;">暂无匹配的评价</td></tr>';
+        return;
+    }
+    tbody.innerHTML = data.data.map(r => `
+        <tr>
+            <td><span class="badge" style="background:#e8ecff;color:#667eea;">${r.cat}</span></td>
+            <td><span class="badge badge-${r.sentiment === '正面' ? 'positive' : r.sentiment === '负面' ? 'negative' : 'neutral'}">${r.sentiment}</span></td>
+            <td>${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</td>
+            <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${r.review}">${r.review}</td>
+        </tr>
+    `).join('');
+}
+</script>
+</body>
+</html>
